@@ -1,6 +1,6 @@
-# 轻回 0.3.6 源码
+# 轻回 0.3.11 源码
 
-包名 cn.yin.island，版本号 12。应用源码在 src/cn/yin/island，LSPosed 的入口和作用域在 META-INF/xposed。请先看 README.md 中的适配范围与限制。此包只包含项目源码和构建资料，不含签名密钥、预编译 APK 或第三方开发工具。
+包名 cn.yin.island，版本号 17。应用源码在 src/cn/yin/island，LSPosed 的入口和作用域在 META-INF/xposed。请先看 README.md 中的适配范围与限制。此包只包含项目源码和构建资料，不含签名密钥、预编译 APK 或第三方开发工具。
 
 ## 在 Windows 上构建
 
@@ -25,4 +25,5 @@ try {
 ## 运行本地测试
 
 test.ps1 使用原项目的离线测试目录布局。测试使用 JDK 21、Robolectric 4.18.1、JUnit 4.13.2、Android 37 和 ECJ 3.38.0。在上面的构建完成后，按 tests/dependencies.sha256 中相对 SDK 目录的路径放置依赖。测试脚本使用的 android-35/android.jar 可以从 platforms/android-35/android.jar 复制。将测试 JDK 放在 ui-test/jdk21.0.13_1，测试依赖放在 ui-test/lib，Android 模拟运行库放在 ui-test/runtime。然后运行 `.\test.ps1 -Sdk $Sdk`。这些测试模拟了通知入口、横竖屏布局、发送事件和多次绑定，无法代替 HyperOS 真机验证。
+
 
