@@ -3,49 +3,92 @@ import java.util.regex.*;
 import java.util.*;
 final class Geometry {
     static final String WX="com.tencent.mm";
-    static final int WIDTH=1440,HEIGHT=3200;
     static final Pattern PACKAGE=Pattern.compile("(?:^|[^A-Za-z0-9._])com\\.tencent\\.mm(?![A-Za-z0-9._])");
     static final Pattern FRAME=Pattern.compile("(?:^|\\s)frame=\\[(-?\\d+),(-?\\d+)\\]\\[(-?\\d+),(-?\\d+)\\]");
-    static final class Box {
+    static class Box {
         final int l,t,r,b;
         Box(int a,int y,int c,int d){l=a;t=y;r=c;b=d;}
         int w(){return r-l;} int h(){return b-t;}
-        boolean valid(){return l>=-3200&&l<=3200&&t>=-3200&&t<=3200&&r>l&&b>t&&r<=5400&&b<=7000&&w()>0&&h()>0;}
+        boolean valid(){return l>=-32768&&t>=-32768&&r>l&&b>t&&r<=65536&&b<=65536;}
         boolean near(Box o,int e){return o!=null && Math.abs(l-o.l)<=e&&Math.abs(t-o.t)<=e&&Math.abs(r-o.r)<=e&&Math.abs(b-o.b)<=e;}
         public String toString(){return l+","+t+","+r+","+b;}
     }
-    // Keep the measured banner origin and width. Only the reply task grows to 703 physical pixels.
-    static final Box STRIP=new Box(53,196,1387,196+703);
-    // OS4 landscape: pinned region [1229,865][1440,2336] in natural coordinates.
-    // Measured banner content starts 27 px below the edge and is 184 px high.
-    // Extend the previous 460 px reply downward by 50%, keeping the native banner intact.
-    static final Box WIDE=new Box(865,27,2336,27+690);
-    static boolean banner(Box b){return STRIP.near(b,0)||WIDE.near(b,0);}
-    static Box parseBanner(String text){
-        return STRIP.toString().equals(text)?STRIP:WIDE.toString().equals(text)?WIDE:null;
+    // Each tap captures the display and the actual notification width. The app and
+    // Root process reconstruct the same layout, never accepting arbitrary bounds.
+    static final class Plan extends Box {
+        final int screenWidth,screenHeight,rotation,dpi,row,topInset;
+        private Plan(int x,int y,int rot,int density,int measured,int inset,int left,int top,int width,int height){
+            super(left,top,left+width,top+height);
+            screenWidth=x;screenHeight=y;rotation=rot;dpi=density;row=measured;topInset=inset;
+        }
+        boolean matches(int x,int y,int rot){return x==screenWidth&&y==screenHeight&&rot==rotation;}
+        boolean matches(android.view.Display d){
+            if(d==null||d.getDisplayId()!=0)return false;
+            android.graphics.Point p=new android.graphics.Point();
+            d.getRealSize(p);return matches(p.x,p.y,d.getRotation());
+        }
+        String wire(){return "D1/"+screenWidth+"/"+screenHeight+"/"+rotation+"/"+dpi+"/"+row+"/"+topInset;}
     }
-    static Box forRotation(int rotation){
-        return rotation==0?STRIP:(rotation==1||rotation==3)?WIDE:null;
+    static boolean banner(Box b){return b instanceof Plan;}
+    static String encode(Box b){
+        if(!banner(b))throw new IllegalArgumentException("Expected a display plan");
+        return ((Plan)b).wire();
     }
-    static Box forScreen(int x,int y,int rotation,int dpi){
-        Box plan=forRotation(rotation);
-        if(dpi!=600||plan==null)return null;
-        if(plan==WIDE)return x==HEIGHT&&y==WIDTH?plan:null;
-        return x==WIDTH&&y==HEIGHT?plan:null;
+    static Plan parseBanner(String text){
+        if(text==null||text.length()>48||!text.startsWith("D1/"))return null;
+        String[] parts=text.split("/",-1);
+        if(parts.length!=7)return null;
+        try{
+            Plan p=layout(Integer.parseInt(parts[1]),Integer.parseInt(parts[2]),Integer.parseInt(parts[3]),
+                    Integer.parseInt(parts[4]),Integer.parseInt(parts[5]),Integer.parseInt(parts[6]));
+            return p!=null&&p.wire().equals(text)?p:null;
+        }catch(NumberFormatException ignored){return null;}
     }
-    static Box screen(android.view.Display d,int dpi){
+    static Plan forScreen(int x,int y,int rotation,int dpi){return layout(x,y,rotation,dpi,0,0);}
+    static Plan layout(int x,int y,int rotation,int dpi,int row,int inset){
+        // Bound malformed inputs before any multiplication or shell-side resizing.
+        if(x<=0||y<=0||x>16384||y>16384||rotation<0||rotation>3||dpi<0||dpi>10000
+                ||row<0||row>x||inset<0||inset>=y)return null;
+        boolean wide=x>y;
+        int shortSide=Math.min(x,y);
+        double unit=shortSide/1440.0;
+        // The measured 15 Ultra banners are calibration points, not required display modes.
+        int width=row>0?row:Math.min(x,(int)Math.round((wide?1471:1334)*unit));
+        if(width<2||width<shortSide/4)return null;
+        int left=(x-width+1)/2;
+        // A notification's width tracks the panel. Its text and keyboard use dp.
+        // Blend those scales so changing display size also changes window height,
+        // without letting an extreme density push the input controls off screen.
+        double densityScale=dpi>0?dpi/600.0:unit;
+        double gapScale=Math.max(unit*.75,Math.min(unit*1.30,densityScale));
+        int top=Math.max(inset,(int)Math.round((wide?27:196)*gapScale));
+        double rowScale=width/(wide?1471.0:1334.0);
+        double contentScale=Math.max(rowScale*.75,(rowScale+densityScale)/2.0);
+        int preferred=(int)Math.round((wide?690:703)*contentScale);
+        int readable=(int)Math.round(146.0*dpi/160);
+        int ceiling=Math.min(y-top,Math.min((int)Math.round(y*.55),(int)Math.floor(width*.80)));
+        int height=Math.min(ceiling,Math.max(preferred,readable));
+        if(height<=0||height>=width||top+height>y||height<Math.min(y/5,width/5))return null;
+        return new Plan(x,y,rotation,dpi,row,inset,left,top,width,height);
+    }
+    static Plan screen(android.view.Display d,int dpi){return screen(d,dpi,0,0);}
+    static Plan screen(android.view.Display d,int dpi,int row,int inset){
         if(d==null||d.getDisplayId()!=0)return null;
         android.graphics.Point p=new android.graphics.Point();d.getRealSize(p);
-        return forScreen(p.x,p.y,d.getRotation(),dpi);
+        return layout(p.x,p.y,d.getRotation(),Math.max(0,dpi),row,inset);
     }
-    // InputDispatcher reports frames in natural panel coordinates. Task bounds
-    // are in the rotated display coordinates already. Convert the input frame once.
-    static Box logical(Box n,int rotation){
-        if(n==null||!n.valid())return null;
-        if(rotation==0)return n;
-        if(rotation==1)return new Box(n.t,WIDTH-n.r,n.b,WIDTH-n.l);
-        if(rotation==3)return new Box(HEIGHT-n.b,n.l,HEIGHT-n.t,n.r);
-        return null;
+    // InputDispatcher reports natural coordinates. Display dimensions here are
+    // already rotated, including for tablets with a natural landscape display.
+    static Box logical(Box n,Plan p){
+        if(n==null||p==null||!n.valid())return null;
+        int x=p.screenWidth,y=p.screenHeight;
+        switch(p.rotation){
+            case 0:return n;
+            case 1:return new Box(n.t,y-n.r,n.b,y-n.l);
+            case 2:return new Box(x-n.r,y-n.b,x-n.l,y-n.t);
+            case 3:return new Box(x-n.b,n.l,x-n.t,n.r);
+            default:return null;
+        }
     }
     static Box initial(Box b){return scaled(b,.70);}
     static Box scaled(Box b,double factor){
@@ -57,7 +100,7 @@ final class Geometry {
         return m.find()?new Box(Integer.parseInt(m.group(1)),Integer.parseInt(m.group(2)),Integer.parseInt(m.group(3)),Integer.parseInt(m.group(4))):null;
     }
     static Box target(Box goal,Box raw,Box touch){
-        if(!banner(goal)||raw==null||touch==null||!raw.valid()||!touch.valid()||touch.w()<400||touch.h()<140||touch.w()>(WIDE.near(goal,0)?HEIGHT:WIDTH)||
+        if(!banner(goal)||raw==null||touch==null||!raw.valid()||!touch.valid()||touch.w()<Math.min(400,goal.w()/2)||touch.h()<Math.min(140,goal.h()/2)||touch.w()>((Plan)goal).screenWidth||
            Math.abs(raw.l-touch.l)>4||Math.abs(raw.t-touch.t)>4)return null;
         double scale=(double)touch.w()/raw.w();
         if(scale<.34||scale>1.01||Math.abs(scale*raw.h()-touch.h())>5)return null;

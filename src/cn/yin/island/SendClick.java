@@ -7,7 +7,7 @@ import android.os.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicReference;
 
-// One bounded, explicitly enabled reply session. No node tree, screenshot, keyboard or gesture API.
+// One bounded, explicitly enabled reply session. One editor activation. No text entry or screenshots.
 final class SendClick {
     private static boolean name(CharSequence s){
         if(s==null||s.length()>12)return false;
@@ -35,13 +35,14 @@ final class SendClick {
         final AtomicReference<String> outcome=new AtomicReference<>("ENDED");
         final CountDownLatch stop=new CountDownLatch(1);
         final Semaphore keyboard=new Semaphore(0);
+        final ReplyFocus focus=new ReplyFocus();
         Thread cancel=new Thread(()->{
             try{channel.readLine();}catch(Exception ignored){}finally{stop.countDown();}
         });
         cancel.setDaemon(true);cancel.start();
         Thread sizing=new Thread(()->{
             String reason;
-            try{reason=SizeLock.hold(windows,id,stop,keyboard);}
+            try{reason=SizeLock.hold(windows,id,stop,keyboard,focus.aligned);}
             catch(Throwable ignored){reason="UNSIZED";}
             if(stop.getCount()>0)outcome.compareAndSet("ENDED",reason);
             stop.countDown();
@@ -61,12 +62,16 @@ final class SendClick {
             ua.setOnAccessibilityEventListener(e->{
                 try{
                     if(e.getEventTime()<start||stop.getCount()==0)return;
+                    focus.cancel();
                     if(matches(e)){outcome.set("SEND_CLICK");stop.countDown();return;}
                     if(inputClick(e))keyboard.release();
                 }
                 catch(RuntimeException ignored){}
             });
             RootWindow.say("WATCHING");
+            final UiAutomation connected=ua;
+            Thread opener=new Thread(()->focus.request(connected,windows,id,stop,keyboard),"ReplyFocus");
+            opener.setDaemon(true);opener.start();
         }catch(Throwable failure){
             RootWindow.say("NO_EVENTS");
         }
@@ -82,6 +87,7 @@ final class SendClick {
             return result;
         }catch(Throwable failure){return "CHECK";}
         finally{
+            focus.cancel();
             try{if(ua!=null){ua.setOnAccessibilityEventListener(null);UiAutomation.class.getMethod("disconnect").invoke(ua);}}catch(Throwable ignored){}
             thread.quitSafely();
         }

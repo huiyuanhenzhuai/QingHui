@@ -50,7 +50,6 @@ public final class Home extends Activity {
         });
     }
     private String missing(){
-        if(!Bridge.display(this))return "请使用原分辨率 1440 × 3200、600 dpi";
         if(!Bridge.permitted(this))return "请先点「申请 Root」并在 KernelSU 中允许";
         return null;
     }
@@ -63,7 +62,7 @@ public final class Home extends Activity {
             Insets a=wi.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
             page.setPadding(a.left+dp(20),a.top+dp(22),a.right+dp(20),a.bottom+dp(26));return wi;
         });
-        add(page,text("HYPEROS 4     /     API 102     /     0.3.6",12,GREEN,true),0);
+        add(page,text("HYPEROS 4     /     API 102     /     0.3.11",12,GREEN,true),0);
         add(page,text("轻回",32,INK,true),7);
         add(page,text("从悬浮通知或下拉通知栏打开聊天小窗",15,MUTED,false),5);
         LinearLayout box=card();
@@ -72,7 +71,7 @@ public final class Home extends Activity {
         toggle.setThumbTintList(new android.content.res.ColorStateList(new int[][]{{android.R.attr.state_checked},{}},new int[]{GREEN,MUTED}));
         add(box,toggle,0);
         channel=text("正在检查系统界面",13,MUTED,false);add(box,channel,4);
-        add(box,text("点「回复」打开小窗，点「发送」后自动关闭。点正文仍按原方式打开。",14,MUTED,false),12);
+        add(box,text("点「回复」打开小窗并尝试聚焦输入框，点「发送」后自动收起。点正文仍按原方式打开。",14,MUTED,false),12);
         toggle.setOnCheckedChangeListener((btn,on)->{
             if(syncing)return;
             String needed=on?missing():null;
@@ -86,8 +85,8 @@ public final class Home extends Activity {
         add(config,text("在 LSPosed 中只勾选「系统界面」。解锁后，横竖屏都能从通知栏回复。开启聊天应用的「悬浮通知」还可从横幅回复。",14,MUTED,false),8);
         permission=button(config,"申请 Root",true,this::grant);
         last=text("",13,MUTED,false);add(config,last,11);
-        add(page,text("仅在点「回复」后使用 Root 调整窗口，最多 90 秒。临时识别输入框与发送按钮的点击，不读取输入内容，不代发。键盘回车和语音未适配。",13,MUTED,false),17);
-        add(page,text("竖屏  1334 × 703 像素\n横屏  1471 × 690 像素\n系统无法保持指定尺寸时，将尝试结束本次小窗。",13,MUTED,false),11);
+        add(page,text("仅在点「回复」后使用 Root 调整窗口，最多 90 秒。必要时轻点一次已定位的聊天输入框，临时识别发送按钮点击。不读取聊天正文或输入内容，不代发。键盘回车和语音未适配。",13,MUTED,false),17);
+        add(page,text("小窗宽度跟随通知卡片，高度随屏幕方向和显示大小调整。无需修改分辨率或 DPI。\n系统无法保持目标尺寸时，将尝试结束本次小窗。",13,MUTED,false),11);
         setContentView(root);
         Bridge.prefs(this).registerOnSharedPreferenceChangeListener(changes);
         refresh();
@@ -115,10 +114,10 @@ public final class Home extends Activity {
             sendOrderedBroadcast(signal(),null,new BroadcastReceiver(){
                 public void onReceive(Context c,Intent i){
                     if(isDestroyed())return;
-                    if(getResultCode()==412){channel.setText("API 102  ·  通知栏、横幅和方向控制已加载");channel.setTextColor(GREEN);}
+                    if(getResultCode()==414){channel.setText("API 102  ·  通知栏、横幅和方向控制已加载");channel.setTextColor(GREEN);}
                     else if(getResultCode()==310){channel.setText("通知栏按钮未加载，请检查系统版本");}
                     else if(getResultCode()==311){channel.setText("通知栏和横幅已加载，方向控制未加载");}
-                    else if(getResultCode()==411||getResultCode()==410||getResultCode()==409||getResultCode()==308||getResultCode()==408||getResultCode()==407||getResultCode()==302||getResultCode()==403){channel.setText("系统界面仍在运行旧版模块");}
+                    else if(getResultCode()==413||getResultCode()==412||getResultCode()==411||getResultCode()==410||getResultCode()==409||getResultCode()==308||getResultCode()==408||getResultCode()==407||getResultCode()==302||getResultCode()==403){channel.setText("系统界面仍在运行旧版模块");}
                     else if(getResultCode()==102){channel.setText("横幅组件与当前系统不兼容");}
                 }
             },null,0,null,null);

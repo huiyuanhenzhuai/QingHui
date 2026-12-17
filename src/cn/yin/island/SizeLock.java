@@ -11,6 +11,9 @@ final class SizeLock {
         return a==null||b==null||a.w()!=b.w()||a.h()!=b.h()||Math.abs(sa-sb)>.0001f;
     }
     static String hold(BoxAgent.Windows windows,int id,CountDownLatch stop,Semaphore keyboard)throws Exception{
+        return hold(windows,id,stop,keyboard,new CountDownLatch(1));
+    }
+    static String hold(BoxAgent.Windows windows,int id,CountDownLatch stop,Semaphore keyboard,CountDownLatch aligned)throws Exception{
         long deadline=SystemClock.elapsedRealtime()+90000;
         long lastFix=0,nextCheck=0,fastUntil=0;
         int burst=0,misses=0;
@@ -40,7 +43,7 @@ final class SizeLock {
                     String outcome=windows.align(id,stop);
                     if(!"ALIGNED".equals(outcome))return outcome;
                     if(stop.getCount()==0)return "ENDED";
-                    if(raw==null)RootWindow.say("ALIGNED");
+                    if(raw==null){RootWindow.say("ALIGNED");aligned.countDown();}
                     else if(drift){
                         if(now-lastFix>2500)burst=0;
                         if(++burst>5)return "UNSIZED";

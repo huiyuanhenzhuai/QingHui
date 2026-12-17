@@ -76,10 +76,10 @@ public final class RootWindow {
         if("probe".equals(args[0]))return "GRANTED";
         if(!"open".equals(args[0]))return "ERROR";
         BufferedReader in=new BufferedReader(new InputStreamReader(System.in));
-        Box goal=parseBanner(in.readLine());
-        int rotation=Windows.displayRotation();
-        if(goal==null||goal!=forRotation(rotation))return "SCREEN";
-        Windows windows=new Windows(rotation);
+        Plan goal=parseBanner(in.readLine());
+        if(goal==null)return "SCREEN";
+        Windows windows=new Windows(goal);
+        if(!windows.sameDisplay())return "SCREEN";
         say("CONFIRM");if(!"GO".equals(in.readLine()))return "SCREEN";
         int bound=-1;
         for(int i=0;i<32;i++){

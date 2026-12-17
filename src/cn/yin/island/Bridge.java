@@ -19,11 +19,13 @@ final class Bridge {
         android.app.KeyguardManager k=c.getSystemService(android.app.KeyguardManager.class);
         return k!=null&&!k.isKeyguardLocked()&&!k.isDeviceLocked()&&c.getSystemService(PowerManager.class).isInteractive();
     }
-    static Geometry.Box displayBox(Context c){
-        android.view.Display d=c.getSystemService(android.hardware.display.DisplayManager.class).getDisplay(0);
-        return Geometry.screen(d,c.getResources().getDisplayMetrics().densityDpi);
+    static boolean currentDisplay(Context c,Geometry.Box b){
+        if(!Geometry.banner(b))return false;
+        try{
+            android.view.Display d=c.getSystemService(android.hardware.display.DisplayManager.class).getDisplay(0);
+            return ((Geometry.Plan)b).matches(d);
+        }catch(RuntimeException ignored){return false;}
     }
-    static boolean display(Context c){return displayBox(c)!=null;}
 
     static void stopWatch(){
         generation.incrementAndGet();
@@ -31,7 +33,7 @@ final class Bridge {
         if(x!=null)queue.execute(()->x.println("STOP"));
     }
     static boolean allowed(Context c,int ticket,Geometry.Box b){
-        return generation.get()==ticket&&prefs(c).getBoolean("enabled",false)&&unlocked(c)&&b!=null&&b.near(displayBox(c),0);
+        return generation.get()==ticket&&prefs(c).getBoolean("enabled",false)&&unlocked(c)&&currentDisplay(c,b);
     }
     static String command(String apk,String mode){
         if(!apk.matches("/data/app/[A-Za-z0-9_~./=+-]+/base[.]apk")||apk.contains("..")
@@ -46,7 +48,7 @@ final class Bridge {
         Context app=c.getApplicationContext();
         boolean grant="probe".equals(mode);
         if(!grant&&!permitted(app)){cb.result("DENIED");return;}
-        if(!grant&&(!unlocked(app)||!b.near(displayBox(app),0))){cb.result("SCREEN");return;}
+        if(!grant&&(!unlocked(app)||!currentDisplay(app,b))){cb.result("SCREEN");return;}
         stopWatch();busy=true;
         int ticket=generation.get();
         queue.execute(()->launch(app,mode,cb,ticket,b,session));
@@ -68,18 +70,22 @@ final class Bridge {
         PrintWriter writer=null;
         try{
             String cmd=command(ctx.getPackageCodePath(),mode);
+            if(!"probe".equals(mode))android.util.Log.i("QingHui","window START");
             final java.lang.Process proc=new ProcessBuilder("su","-c",cmd).redirectErrorStream(true).start();
             child=proc;
             limit=timer.schedule(()->{try{proc.destroyForcibly();}catch(Exception ignored){}},
                     "probe".equals(mode)?35:18,TimeUnit.SECONDS);
             writer=new PrintWriter(proc.getOutputStream(),true);
-            if(mode.equals("open"))writer.println(b.toString());
+            if(mode.equals("open"))writer.println(Geometry.encode(b));
             try(BufferedReader br=new BufferedReader(new InputStreamReader(proc.getInputStream()))){
                 String line;
                 while((line=br.readLine())!=null){
                     if(!line.startsWith("YIN "))continue;
                     String code=line.substring(4);
-                    if(code.equals("CONFIRM")){writer.println(allowed(ctx,ticket,b)?"GO":"STOP");continue;}
+                    if(code.equals("CONFIRM")){
+                        android.util.Log.i("QingHui","window READY");
+                        writer.println(allowed(ctx,ticket,b)?"GO":"STOP");continue;
+                    }
                     if(code.matches("LINK [1-9][0-9]{0,8}")){
                         boolean allowedNow=allowed(ctx,ticket,b);
                         if(allowedNow){
@@ -92,6 +98,9 @@ final class Bridge {
                         reported=true;finish(ctx,cb,"LINK");continue;
                     }
                     if(reported){
+                        if(code.equals("EDITOR_TAP")||code.equals("EDITOR_FOCUS")){
+                            android.util.Log.i("QingHui","window "+code);continue;
+                        }
                         if(code.matches("CLOSED|CHECK|NO_EVENTS|LIMIT_CLOSED|ENDED|WATCHING|ALIGNED|UNSIZED|MOVED|STALE|SIZE_FIXED|LOCK_LIMIT|ERROR"))
                             ui.post(()->{if(allowed(ctx,ticket,b))cb.result(code);});
                     }else if(code.matches("[A-Z_]{2,20}")){status=code;break;}
@@ -115,7 +124,7 @@ final class Bridge {
             case "NO_EVENTS":return "未连接发送按钮事件";
             case "ALIGNED":return "小窗尺寸已核对";
             case "LIMIT_CLOSED":case "UNSIZED":case "LOCK_LIMIT":return "系统限制了窗口尺寸";
-            case "SCREEN":return "请解锁并使用原分辨率";
+            case "SCREEN":return "请解锁并在屏幕方向稳定后重试";
             case "DENIED":return "请在 KernelSU 中允许轻回使用 Root";
             case "NO_FOCUS":case "STALE":return "窗口焦点已变化";
             case "NO_WINDOW":return "未找到可用的小窗";

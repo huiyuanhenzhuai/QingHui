@@ -34,8 +34,9 @@ public final class WakeReceiver extends BroadcastReceiver {
         Geometry.Box b=Geometry.parseBanner(i.getStringExtra("rect"));
         if(b==null||!recent(at,SystemClock.elapsedRealtime())||at<=last||Bridge.busy
             ||!Bridge.prefs(c).getBoolean("enabled",false)||!Bridge.permitted(c)
-            ||!Bridge.unlocked(c)||!b.near(Bridge.displayBox(c),0))return false;
+            ||!Bridge.unlocked(c)||!Bridge.currentDisplay(c,b))return false;
         last=at;
+        android.util.Log.i("QingHui","window ACCEPT");
         Context app=c.getApplicationContext();
         Bridge.ui.postDelayed(finish,7600);
         ResultReceiver session=i.getParcelableExtra("session",ResultReceiver.class);

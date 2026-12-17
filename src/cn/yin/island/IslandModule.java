@@ -127,7 +127,7 @@ public final class IslandModule extends XposedModule {
             try{
                 if(!"cn.yin.island.PULSE".equals(i.getAction())||!isOrderedBroadcast())return;
                 long age=SystemClock.elapsedRealtime()-i.getLongExtra("ts",-10000);
-                if(age>=0&&age<2500)setResultCode(!ready?102:!shadeReady?310:orientationReady?412:311);
+                if(age>=0&&age<2500)setResultCode(!ready?102:!shadeReady?310:orientationReady?414:311);
             }catch(Throwable ignored){}
         }
     }

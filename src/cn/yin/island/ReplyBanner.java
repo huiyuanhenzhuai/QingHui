@@ -24,6 +24,7 @@ final class ReplyBanner implements View.OnAttachStateChangeListener {
     private TextView button;
     private View inset;
     private int before,reserved;
+    private float buttonDensity;
     private boolean ended,timed;
     private final Runnable expire=()->{if(timed)finish();};
     private String key;
@@ -113,13 +114,22 @@ final class ReplyBanner implements View.OnAttachStateChangeListener {
             if(layout==null||layout!=get(row,"getShowingLayout")){retry();return;}
             View child=visibleChild(layout,panel);
             int height=(Integer)get(row,"getActualHeight");
-            if(child==null||height<dp(44)||row.getWidth()<dp(196)||height>1100){retry();return;}
+            float density=row.getResources().getDisplayMetrics().density;
+            if(child==null||height<Math.round(density*26)||row.getWidth()<Math.round(density*125)
+                    ||height>row.getResources().getDisplayMetrics().heightPixels){retry();return;}
             key=sb.getKey();
             if(button==null){
                 row.addOnAttachStateChangeListener(this);
                 mount(child,height);
                 android.util.Log.i("QingHui",(panel?"panel ":"banner ")+row.getWidth()+"x"+height);
             }else{
+                float fit=fitDensity(height);
+                if(fit!=buttonDensity){
+                    buttonDensity=fit;
+                    styleButton(button);
+                    button.setLayoutParams(buttonParams());
+                    restorePadding();
+                }
                 if(child!=inset){restorePadding();reserve(child);}
                 center(height);
             }
@@ -141,7 +151,12 @@ final class ReplyBanner implements View.OnAttachStateChangeListener {
         }
         return null;
     }
-    private int dp(int d){return Math.round(row.getResources().getDisplayMetrics().density*d);}
+    private float fitDensity(int height){
+        float density=row.getResources().getDisplayMetrics().density;
+        float widthScale=row.getWidth()>0?row.getWidth()/196f:density;
+        return Math.min(density,Math.min(height/44f,widthScale));
+    }
+    private int dp(int d){return Math.round(buttonDensity*d);}
     private void reserve(View v){
         inset=v;before=v.getPaddingRight();reserved=before+dp(72);
         v.setPadding(v.getPaddingLeft(),v.getPaddingTop(),reserved,v.getPaddingBottom());
@@ -154,20 +169,27 @@ final class ReplyBanner implements View.OnAttachStateChangeListener {
         button.setTranslationY(Math.max(0,(h-dp(44))/2f)-row.getPaddingTop());
     }
     void mount(View child,int height){
+        buttonDensity=fitDensity(height);
         reserve(child);
         TextView b=new TextView(row.getContext());button=b;
         b.setText("回复");b.setGravity(Gravity.CENTER);b.setSingleLine(true);b.setIncludeFontPadding(false);
         b.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
-        b.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP,14);
+        styleButton(b);
+        b.setOnClickListener(v->tap());
+        center(height);row.addView(b,buttonParams());
+    }
+    private void styleButton(TextView b){
+        b.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,14*buttonDensity);
         b.setTextColor(0xff063829);b.setFilterTouchesWhenObscured(true);b.setFocusable(true);
         GradientDrawable pill=new GradientDrawable();pill.setCornerRadius(dp(19));pill.setColor(0xff59e1a4);
         RippleDrawable touch=new RippleDrawable(ColorStateList.valueOf(0x33002116),pill,null);
         b.setBackground(new InsetDrawable(touch,dp(2),dp(5),dp(2),dp(5)));
         b.setPadding(0,0,0,0);
-        b.setOnClickListener(v->tap());
+    }
+    private FrameLayout.LayoutParams buttonParams(){
         FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(dp(64),dp(44),Gravity.RIGHT|Gravity.TOP);
         lp.rightMargin=dp(12);
-        center(height);row.addView(b,lp);
+        return lp;
     }
     private void tap(){
         if(ended||button==null||!button.isEnabled())return;
@@ -181,13 +203,19 @@ final class ReplyBanner implements View.OnAttachStateChangeListener {
             StatusBarNotification sb=current();
             if(!accepts(sb)||!sb.getKey().equals(key))return;
             Display display=row.getDisplay();
-            Box b=screen(display,row.getResources().getDisplayMetrics().densityDpi);
+            int inset=0;
+            try{
+                WindowInsets wi=row.getRootWindowInsets();
+                if(wi!=null)inset=wi.getInsetsIgnoringVisibility(WindowInsets.Type.displayCutout()).top;
+            }catch(RuntimeException ignored){}
+            Plan b=screen(display,row.getResources().getDisplayMetrics().densityDpi,row.getWidth(),inset);
             if(b==null)return;
             button.setEnabled(false);
             Bundle launch=launchOptions(c,b);
             // Dispatch only the original activity action, never extras, text, or a RemoteInput.
-            ticket=ReplyOrientation.arm(c,display.getRotation());
-            if(ticket==null||ticket.goal!=b)return;
+            if(!b.matches(display))return;
+            ticket=ReplyOrientation.arm(c,b);
+            if(ticket==null)return;
             if(panel&&!ShadeRows.collapse(c))android.util.Log.w("QingHui","panel collapse unavailable");
             sb.getNotification().contentIntent.send(c,0,null,null,null,null,launch);
             new ReplyLink(c,ticket,signal(b).putExtra("session",ticket.endpoint())).connect();
@@ -221,7 +249,7 @@ final class ReplyBanner implements View.OnAttachStateChangeListener {
     }
     static Intent signal(Box b){
         return new Intent(ACTION).setComponent(RECEIVER).addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
-            .putExtra("at",SystemClock.elapsedRealtime()).putExtra("rect",b.toString());
+            .putExtra("at",SystemClock.elapsedRealtime()).putExtra("rect",encode(b));
     }
     public void onViewAttachedToWindow(View v){}
     public void onViewDetachedFromWindow(View v){try{main.post(this::finish);}catch(Throwable ignored){}}

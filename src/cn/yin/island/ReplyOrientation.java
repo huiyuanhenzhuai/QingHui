@@ -36,13 +36,13 @@ final class ReplyOrientation {
         final long start;
         final Context app;
         final int rotation;
-        final Box goal;
+        final Plan goal;
         volatile int id;
         volatile ReplyLink link;
-        Ticket(Context c,long now,int rotation){
+        Ticket(Context c,long now,Plan goal){
             super(null);
             app=c.getApplicationContext();start=now;
-            this.rotation=rotation;goal=forRotation(rotation);
+            this.rotation=goal.rotation;this.goal=goal;
         }
         boolean active(long now){
             long age=now-start;
@@ -64,9 +64,9 @@ final class ReplyOrientation {
         }
         void end(){if(current==this)current=null;ReplyLink l=link;if(l!=null)l.release();}
     }
-    static Ticket arm(Context c,int rotation){
-        if(forRotation(rotation)==null)return null;
-        Ticket ticket=new Ticket(c,SystemClock.elapsedRealtime(),rotation);
+    static Ticket arm(Context c,Plan goal){
+        if(goal==null)return null;
+        Ticket ticket=new Ticket(c,SystemClock.elapsedRealtime(),goal);
         Ticket old=current;
         current=ticket;if(old!=null)old.end();return ticket;
     }
@@ -89,7 +89,7 @@ final class ReplyOrientation {
             int user=type.getField("userId").getInt(task),display=type.getField("displayId").getInt(task);
             if(type.getField("taskId").getInt(task)!=id||(Integer)type.getMethod("getWindowingMode").invoke(task)!=5)return false;
             android.view.Display panel=t.app.getSystemService(DisplayManager.class).getDisplay(0);
-            boolean unchanged=panel!=null&&panel.getRotation()==t.rotation;
+            boolean unchanged=t.goal.matches(panel);
             boolean pin=(Boolean)pinned.invoke(info),wantLandscape=(Boolean)landscape.invoke(info);
             Rect r=(Rect)baseBounds.invoke(info);
             if(!target(t,now,id,WX,user,display,unchanged,pin,wantLandscape,r)
