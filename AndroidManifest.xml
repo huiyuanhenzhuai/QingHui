@@ -1,0 +1,15 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.yin.island" android:versionCode="12" android:versionName="0.3.6">
+    <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="35"/>
+    <permission android:name="cn.yin.island.ANIMATE" android:protectionLevel="signature"/>
+    <uses-permission android:name="cn.yin.island.ANIMATE"/>
+    <queries><package android:name="com.tencent.mm"/></queries>
+    <application android:label="轻回" android:description="@string/description" android:icon="@drawable/island" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@android:style/Theme.Material.NoActionBar">
+        <activity android:name=".Home" android:launchMode="singleTop" android:exported="true">
+            <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+            <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="de.robv.android.xposed.category.MODULE_SETTINGS"/><category android:name="android.intent.category.DEFAULT"/></intent-filter>
+        </activity>
+        <service android:name=".ReplyService" android:exported="true" android:permission="android.permission.STATUS_BAR_SERVICE"/>
+        <receiver android:name=".WakeReceiver" android:permission="android.permission.STATUS_BAR_SERVICE" android:exported="true" android:enabled="false"/>
+
+    </application>
+</manifest>
