@@ -25,6 +25,93 @@ import java.util.zip.ZipFile;
 @Config(sdk=37)
 @GraphicsMode(GraphicsMode.Mode.LEGACY)
 public class IslandTest {
+    private static Plan forRotation(int rotation){
+        return (rotation&1)==0?forScreen(1440,3200,rotation,600):forScreen(3200,1440,rotation,600);
+    }
+    static final Plan STRIP=forRotation(0),WIDE=forRotation(1);
+
+    @Test @Config(qualifiers="port-480dpi") public void allowSwitchOnAlternateScreen(){
+        ActivityController<Home> ctl=Robolectric.buildActivity(Home.class).setup();
+        Home home=ctl.get();
+        ShadowDisplay d=Shadows.shadowOf(home.getWindowManager().getDefaultDisplay());
+        d.setRealWidth(1200);d.setRealHeight(2608);
+        try{
+            home.toggle.performClick();
+            assertFalse(home.toggle.isChecked());
+            Bridge.prefs(home).edit().putBoolean("su_verified",true).commit();
+            home.toggle.performClick();
+            assertTrue(home.toggle.isChecked());assertTrue(Bridge.prefs(home).getBoolean("enabled",false));
+            assertEquals(PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                    home.getPackageManager().getComponentEnabledSetting(ReplyBanner.RECEIVER));
+            assertTrue(Bridge.currentDisplay(home,layout(1200,2608,0,480,1110,174)));
+            assertFalse(Bridge.currentDisplay(home,STRIP));
+            home.toggle.performClick();assertFalse(home.toggle.isChecked());
+        }finally{ctl.pause().stop().destroy();}
+    }
+    @Test public void adaptScreensAndDensity(){
+        int[][] screens={{720,1600},{1080,2340},{1080,2400},{1200,2608},{1220,2712},
+                {1260,2800},{1440,3200},{1440,3120},{1800,2200},{2136,3200},{2160,3840}};
+        for(int[] size:screens)for(int rot=0;rot<4;rot++)for(int dpi:new int[]{280,360,420,480,520,560,600,640}){
+            int x=size[rot%2],y=size[1-rot%2],row=(int)Math.round(size[0]*(x>y?1.02:.93));
+            Plan p=layout(x,y,rot,dpi,row,0);
+            assertNotNull(p);assertEquals(row,p.w());assertTrue(p.h()<p.w());
+            assertTrue(p.r<=x&&p.b<=y&&p.t>=0&&p.l>=0);
+            assertTrue(Math.abs(p.l-(x-p.r))<=1);assertTrue(p.h()<=Math.round(.55f*y));
+            Plan parsed=parseBanner(encode(p));
+            assertTrue(p.near(parsed,0));assertTrue(parsed.matches(x,y,rot));
+            assertFalse(parsed.matches(x,y,(rot+1)%4));assertFalse(parsed.matches(x+1,y,rot));
+            Box raw=initial(p);
+            assertEquals(p.w(),Math.round(raw.w()*.70f));assertEquals(p.h(),Math.round(raw.h()*.70f));
+            Box natural;
+            if(rot==0)natural=p;
+            else if(rot==1)natural=new Box(y-p.b,p.l,y-p.t,p.r);
+            else if(rot==2)natural=new Box(x-p.r,y-p.b,x-p.l,y-p.t);
+            else natural=new Box(p.t,x-p.r,p.b,x-p.l);
+            assertTrue(p.near(logical(natural,parsed),0));
+        }
+    }
+    @Test public void preserveCutoutsAndMeasuredWidths(){
+        Plan a=layout(1200,2608,0,480,1102,209);
+        assertEquals(1102,a.w());assertEquals(209,a.t);assertEquals(49,a.l);
+        Plan b=layout(2608,1200,1,480,1185,0);
+        assertEquals(1185,b.w());assertEquals(712,b.l);assertTrue(b.b<1200);
+        assertTrue(layout(1440,3200,0,600,1334,0).near(STRIP,0));
+        assertTrue(layout(3200,1440,3,600,1471,0).near(WIDE,0));
+        assertTrue(layout(1080,2400,0,640,985,0).h()>layout(1080,2400,0,320,985,0).h());
+    }
+    @Test public void samePanelAtDifferentDensities(){
+        Plan a=layout(1200,2608,0,420,1112,0),b=layout(1200,2608,0,480,1112,0);
+        assertEquals(a.w(),b.w());assertTrue(a.h()<b.h());assertTrue(a.t<b.t);
+        assertTrue(layout(2608,1200,3,420,1210,0).h()<layout(2608,1200,3,480,1210,0).h());
+        assertTrue(b.near(parseBanner(encode(b)),0));
+    }
+    @Test @Config(qualifiers="port-640dpi") public void compactNotificationAtHighDensity(){
+        FrameLayout row=new FrameLayout(app);row.layout(0,0,665,150);
+        View body=new View(app);row.addView(body);
+        ReplyBanner b=new ReplyBanner(row);b.mount(body,150);
+        View button=row.getChildAt(1);
+        assertTrue(button.getLayoutParams().height<=150);
+        assertTrue(button.getLayoutParams().width<=665/3);
+        assertTrue(body.getPaddingRight()<665/2);
+        b.finish();assertEquals(0,body.getPaddingRight());
+    }
+    @Test public void rejectInvalidScreenRequests(){
+        for(String bad:new String[]{"","D1/0/0/0/600/0/0","D1/1200/2608/4/480/1100/0","D1/1200/2608/0/480/9999/0",
+                "D1/1200/2608/0/480/1100/-1","D1/1200/2608/0/480/1100/2608","D1/1200/2608/0/480/1100/0;cmd",
+                "D1/1200/2608/0/480/1100/0/","D1/99999999999/2608/0/480/0/0","D1/1200/2608/0/480/0/01"})
+            assertNull(bad,parseBanner(bad));
+        assertNull(parseBanner(null));assertFalse(banner(new Box(53,196,1387,899)));
+    }
+    @Test public void alternateWindowKeepsSize() throws Exception{
+        for(Plan p:new Plan[]{layout(1200,2608,0,480,1110,0),layout(2400,1080,1,420,1160,0),
+                layout(2712,1220,3,500,1302,0),layout(1080,2400,2,440,990,0)}){
+            Simulation w=new Simulation(p);
+            assertEquals("ALIGNED",w.align(7,new CountDownLatch(1)));
+            assertTrue(exact(p,w.visible));assertTrue(w.raw.near(initial(p),0));
+            assertEquals(1,w.changes);
+        }
+    }
+
     Application app;
     @Before public void init(){
         app=RuntimeEnvironment.getApplication();Bridge.prefs(app).edit().clear().commit();
@@ -71,21 +158,21 @@ public class IslandTest {
         c.pause().stop().destroy();
     }
     @Test public void measuredLandscape(){
-        Box region=logical(new Box(1229,865,1440,2336),1);
+        Box region=logical(new Box(1229,865,1440,2336),WIDE);
         assertEquals("865,0,2336,211",region.toString());
         int notificationHeight=region.h()-27;
         assertEquals(184,notificationHeight);
         assertEquals(region.l,WIDE.l);assertEquals(region.r,WIDE.r);
         assertEquals("865,27,2336,717",WIDE.toString());
         assertEquals(1471,WIDE.w());assertEquals(Math.round(notificationHeight*2.5f*1.5f),WIDE.h());
-        assertSame(WIDE,parseBanner("865,27,2336,717"));
+        assertTrue(WIDE.near(parseBanner(encode(WIDE)),0));
         assertNull(parseBanner("865,27,2336,718"));
-        assertSame(WIDE,forScreen(3200,1440,1,600));
-        assertSame(WIDE,forScreen(3200,1440,3,600));
-        assertSame(STRIP,forScreen(1440,3200,0,600));
-        assertNull(forScreen(3200,1440,0,600));
-        assertNull(forScreen(1440,3200,1,600));
-        assertNull(forScreen(3200,1440,1,420));
+        assertTrue(WIDE.near(forScreen(3200,1440,1,600),0));
+        assertTrue(WIDE.near(forScreen(3200,1440,3,600),0));
+        assertTrue(STRIP.near(forScreen(1440,3200,0,600),0));
+        assertNotNull(forScreen(3200,1440,0,600));
+        assertNotNull(forScreen(1440,3200,1,600));
+        assertNotNull(forScreen(3200,1440,1,420));
     }
     @Test public void tallerLandscapeDoesNotChangePortrait(){
         Box prior=new Box(865,27,2336,487);
@@ -98,12 +185,12 @@ public class IslandTest {
         assertTrue(initial(WIDE).near(BoxAgent.Windows.correction(WIDE,new Box(865,27,2966,684),prior,.70f,2),0));
     }
     @Test public void rotatedPhysicalFrames(){
-        Box left=logical(frame(" frame=[723,865][1413,2336]"),1);
-        Box right=logical(frame(" frame=[27,864][717,2335]"),3);
+        Box left=logical(frame(" frame=[723,865][1413,2336]"),WIDE);
+        Box right=logical(frame(" frame=[27,864][717,2335]"),forRotation(3));
         assertTrue(left.near(WIDE,0));assertTrue(right.near(WIDE,0));
         assertTrue(exact(WIDE,left));assertFalse(exact(STRIP,left));
-        assertSame(STRIP,logical(STRIP,0));
-        assertNull(logical(STRIP,2));assertNull(logical(null,3));
+        assertSame(STRIP,logical(STRIP,STRIP));
+        assertNotNull(logical(STRIP,forRotation(2)));assertNull(logical(null,forRotation(3)));
     }
     @Test public void landscapeLaunch(){
         Box b=initial(WIDE);
@@ -142,13 +229,13 @@ public class IslandTest {
     }
     @Test public void landscapeGuard(){
         for(int r:new int[]{1,3}){
-            ReplyOrientation.Ticket s=ReplyOrientation.arm(app,r);
+            ReplyOrientation.Ticket s=ReplyOrientation.arm(app,forRotation(r));
             try{
                 android.graphics.Rect rect=new android.graphics.Rect(865,27,2966,1013);
                 assertTrue(ReplyOrientation.target(s,s.start+710,24128,WX,0,0,true,false,false,rect));
                 assertFalse(ReplyOrientation.target(s,s.start+710,24128,WX,0,0,false,false,false,rect));
                 assertFalse(ReplyOrientation.target(s,s.start+710,24128,WX,0,0,true,false,false,openFrame()));
-                assertSame(WIDE,parseBanner(ReplyBanner.signal(s.goal).getStringExtra("rect")));
+                assertTrue(WIDE.near(parseBanner(ReplyBanner.signal(s.goal).getStringExtra("rect")),0));
             }finally{s.end();}
         }
     }
@@ -164,7 +251,7 @@ public class IslandTest {
     @Test public void measuredDeviceGeometry(){
         assertEquals("53,196,1387,899",STRIP.toString());
         assertEquals(1334,STRIP.w());assertEquals(703,STRIP.h());
-        assertTrue(banner(parseBanner("53,196,1387,899")));
+        assertTrue(banner(parseBanner(encode(STRIP))));
         assertNull(parseBanner("120,181,1320,747"));assertNull(parseBanner("53,196,1387,900"));
         assertNull(parseBanner("53,196,1387,899;cmd"));
         assertFalse(exact(STRIP,new Box(53,196,1386,899)));
@@ -208,7 +295,8 @@ public class IslandTest {
     }
     static class Simulation extends BoxAgent.Windows {
         Simulation(){this(0);}
-        Simulation(int rotation){super(rotation);}
+        Simulation(int rotation){super(forRotation(rotation));}
+        Simulation(Plan plan){super(plan);}
         @Override boolean sameDisplay(){return true;}
         int changes,reads;boolean bounce,blocked,focus=true;
         Box raw=new Box(216,169,1656,2473),visible=new Box(216,169,1224,1782);
@@ -237,7 +325,7 @@ public class IslandTest {
     }
     static android.graphics.Rect openFrame(){return new android.graphics.Rect(53,196,1959,1200);}
     @Test public void onlyActiveReplyMayHoldOrientation(){
-        ReplyOrientation.Ticket s=ReplyOrientation.arm(app,0);
+        ReplyOrientation.Ticket s=ReplyOrientation.arm(app,forRotation(0));
         try{
             assertTrue(ReplyOrientation.target(s,s.start+701,24128,WX,0,0,true,false,false,openFrame()));
             assertFalse(ReplyOrientation.target(s,s.start+701,24128,"different.app",0,0,true,false,false,openFrame()));
@@ -278,7 +366,7 @@ public class IslandTest {
         @Override public void sendBroadcast(Intent i){broadcasts++;signal=i;}
         void ready(){link.onServiceConnected(ReplyLink.SERVICE,listener.getBinder());}
         ReplyOrientation.Ticket tap(int rotation){
-            ReplyOrientation.Ticket t=ReplyOrientation.arm(this,rotation);
+            ReplyOrientation.Ticket t=ReplyOrientation.arm(this,forRotation(rotation));
             new ReplyLink(this,t,ReplyBanner.signal(t.goal).putExtra("session",t.endpoint())).connect();
             return t;
         }
@@ -292,7 +380,7 @@ public class IslandTest {
                 assertEquals(i,host.binds);
                 host.ready();host.ready();loop.idle();
                 assertEquals(i,host.received);
-                assertEquals(t.goal.toString(),host.incoming.getString("rect"));
+                assertEquals(encode(t.goal),host.incoming.getString("rect"));
                 ResultReceiver endpoint=host.incoming.getParcelable("session",ResultReceiver.class);
                 sendThroughBinder(endpoint,400+i);
                 loop.idleFor(6000,TimeUnit.MILLISECONDS);
@@ -332,13 +420,13 @@ public class IslandTest {
         try{
             assertEquals(2,host.broadcasts);
             assertEquals(2,host.unbound);assertNull(host.link);
-            assertEquals(WIDE.toString(),host.signal.getStringExtra("rect"));
+            assertEquals(encode(WIDE),host.signal.getStringExtra("rect"));
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(5000,TimeUnit.MILLISECONDS);
             assertEquals(2,host.broadcasts);
         }finally{second.end();}
     }
     @Test public void sessionBindsOnlyConfirmedTask(){
-        ReplyOrientation.Ticket s=ReplyOrientation.arm(app,0);
+        ReplyOrientation.Ticket s=ReplyOrientation.arm(app,forRotation(0));
         try{
             ResultReceiver wire=s.endpoint();
             sendThroughBinder(wire,24128);
@@ -350,8 +438,8 @@ public class IslandTest {
         }finally{s.end();}
     }
     @Test public void earlierSessionDoesNotCancelNewReply(){
-        ReplyOrientation.Ticket old=ReplyOrientation.arm(app,0);
-        ReplyOrientation.Ticket now=ReplyOrientation.arm(app,0);
+        ReplyOrientation.Ticket old=ReplyOrientation.arm(app,forRotation(0));
+        ReplyOrientation.Ticket now=ReplyOrientation.arm(app,forRotation(0));
         try{old.end();assertTrue(now.active(now.start+5));assertFalse(old.active(old.start+5));}
         finally{now.end();}
     }
@@ -488,7 +576,12 @@ public class IslandTest {
     @Test @Config(qualifiers="port-600dpi") public void portraitPanel()throws Exception{checkPanel(0);}
     @Test @Config(qualifiers="land-600dpi") public void landscapePanel()throws Exception{checkPanel(1);}
     @Test @Config(qualifiers="land-600dpi") public void reversePanel()throws Exception{checkPanel(3);}
-    private void checkPanel(int rotation)throws Exception{
+    @Test @Config(qualifiers="port-480dpi") public void portrait1200Panel()throws Exception{checkPanel(layout(1200,2608,0,480,1116,0));}
+    @Test @Config(qualifiers="port-420dpi") public void portrait1080Panel()throws Exception{checkPanel(layout(1080,2400,0,420,1014,0));}
+    @Test @Config(qualifiers="land-480dpi") public void rotated1220Panel()throws Exception{checkPanel(layout(2712,1220,3,480,1250,0));}
+    private void checkPanel(int rotation)throws Exception{checkPanel(forRotation(rotation));}
+    private void checkPanel(Plan b)throws Exception{
+        int rotation=b.rotation;
         ActivityController<Activity> lifecycle=Robolectric.buildActivity(Activity.class).setup();
         Activity a=lifecycle.get();
         ShadeRows host=new ShadeRows(TestPanel.class,TestRow.class);ShadeRows.host=host;
@@ -499,10 +592,9 @@ public class IslandTest {
                 return "statusbar".equals(key)?bar:super.getSystemService(key);
             }
         });
-        Box b=forRotation(rotation);
         stack.addView(row,new FrameLayout.LayoutParams(b.w(),376));
         ShadowDisplay d=Shadows.shadowOf(a.getWindowManager().getDefaultDisplay());
-        d.setRotation(rotation);d.setRealWidth(rotation==0?1440:3200);d.setRealHeight(rotation==0?3200:1440);
+        d.setRotation(rotation);d.setRealWidth(b.screenWidth);d.setRealHeight(b.screenHeight);
         ShadowKeyguardManager key=Shadows.shadowOf(a.getSystemService(KeyguardManager.class));
         key.setKeyguardLocked(false);key.setIsDeviceLocked(false);
         Notification n=new Notification();n.category=Notification.CATEGORY_MESSAGE;
@@ -513,7 +605,7 @@ public class IslandTest {
         try{
             Shadows.shadowOf(Looper.getMainLooper()).idle();
             row.layout(0,0,b.w(),376);
-            assertSame(b,screen(row.getDisplay(),row.getResources().getDisplayMetrics().densityDpi));
+            assertTrue(b.near(screen(row.getDisplay(),row.getResources().getDisplayMetrics().densityDpi,b.w(),0),0));
             assertTrue(row.isShown());assertEquals(1,row.getChildCount());
             stack.expanded=true;host.panel(stack,false);
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(400,TimeUnit.MILLISECONDS);
@@ -553,7 +645,7 @@ public class IslandTest {
                 if(ReplyBanner.ACTION.equals(sent.getAction()))dispatch=sent;
             }
             assertNotNull(dispatch);assertEquals(ReplyBanner.RECEIVER,dispatch.getComponent());
-            assertSame(b,parseBanner(dispatch.getStringExtra("rect")));
+            assertTrue(b.near(parseBanner(dispatch.getStringExtra("rect")),0));
             assertEquals(rotation,ReplyOrientation.current.rotation);
             assertEquals(Home.class.getName(),Shadows.shadowOf(app).getNextStartedActivity().getComponent().getClassName());
             ReplyOrientation.current.end();
@@ -630,6 +722,235 @@ public class IslandTest {
         e.setPackageName(WX);e.getText().clear();e.setContentDescription("Enviar");assertTrue(SendClick.matches(e));
         e.setContentDescription("语音");assertFalse(SendClick.matches(e));
         e.setContentDescription("Send");e.setEventType(16);assertFalse(SendClick.matches(e));
+    }
+    private static android.view.accessibility.AccessibilityNodeInfo chatEditor(){
+        android.view.accessibility.AccessibilityNodeInfo n=android.view.accessibility.AccessibilityNodeInfo.obtain();
+        n.setPackageName(WX);n.setClassName("android.widget.EditText");
+        n.setVisibleToUser(true);n.setEnabled(true);n.setFocusable(true);n.setEditable(true);n.setClickable(true);
+        n.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        n.setBoundsInScreen(new android.graphics.Rect(211,730,995,866));
+        n.addAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_FOCUS);
+        n.addAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK);
+        return n;
+    }
+    @Test public void focusOnlyChatActivities(){
+        assertTrue(ReplyFocus.chat(new ComponentName(WX,WX+".ui.LauncherUI")));
+        assertTrue(ReplyFocus.chat(new ComponentName(WX,WX+".ui.chatting.ChattingUI")));
+        assertFalse(ReplyFocus.chat(new ComponentName(WX,WX+".ui.SearchUI")));
+        assertFalse(ReplyFocus.chat(new ComponentName("other",WX+".ui.LauncherUI")));
+        assertFalse(ReplyFocus.chat(null));
+    }
+    @Test public void notificationChattingMainUiIsRecognisedExactly(){
+        String page=WX+".ui.chatting.variants.ChattingMainUI";
+        assertTrue(ReplyFocus.chat(new ComponentName(WX,page)));
+        assertFalse(ReplyFocus.chat(new ComponentName("other",page)));
+        assertFalse(ReplyFocus.chat(new ComponentName(WX,page+"Preview")));
+        assertFalse(ReplyFocus.chat(new ComponentName(WX,WX+".ui.chatting.variants.SearchUI")));
+    }
+    @Test @Config(qualifiers="land-600dpi") public void focusAtBottomOfLandscapeChatBothDirections(){
+        for(int rotation:new int[]{1,3}){
+            Plan measured=layout(3200,1440,rotation,600,1471,0);
+            assertEquals(1471,measured.w());assertEquals(690,measured.h());
+            for(Plan p:new Plan[]{measured,layout(2608,1200,rotation,480,1185,0),
+                    layout(2400,1080,rotation,420,1080,47)}){
+                for(Box b:new Box[]{p,initial(p)}){
+                    android.graphics.Rect area=new android.graphics.Rect(b.l,b.t,b.r,b.b);
+                    android.view.accessibility.AccessibilityNodeInfo n=chatEditor();
+                    int left=b.l+b.w()/7,right=b.r-b.w()/4;
+                    n.setBoundsInScreen(new android.graphics.Rect(left,b.b-b.h()/4,right,b.b-b.h()/19));
+                    assertEquals(android.view.accessibility.AccessibilityNodeInfo.ACTION_FOCUS,ReplyFocus.action(n,area));
+                    n.setFocused(true);assertEquals(0,ReplyFocus.action(n,area));n.setFocused(false);
+                    n.setBoundsInScreen(new android.graphics.Rect(left,b.t+12,right,b.t+b.h()/5));
+                    assertEquals(0,ReplyFocus.action(n,area));
+                }
+            }
+        }
+    }
+    @Test public void focusAbortsIfRotatedDuringWindowAlignment(){
+        for(int old:new int[]{0,1,3}){
+            Plan now=forRotation(old==0?1:old==1?3:0);
+            boolean[] checked={false};
+            BoxAgent.Windows w=new BoxAgent.Windows(forRotation(old)){
+                @Override boolean sameDisplay(){
+                    checked[0]=true;
+                    return goal.matches(now.screenWidth,now.screenHeight,now.rotation);
+                }
+            };
+            ReplyFocus focus=new ReplyFocus();
+            java.util.concurrent.Semaphore keyboard=new java.util.concurrent.Semaphore(0);
+            focus.aligned.countDown();
+            assertFalse(w.goal.matches(now.screenWidth,now.screenHeight,now.rotation));
+            focus.request(null,w,42,new CountDownLatch(1),keyboard);
+            assertTrue(checked[0]);assertFalse(focus.claim());assertEquals(0,keyboard.availablePermits());
+        }
+    }
+    private static String footerRows(int w,int h){
+        return "A com.tencent.mm/.ui.chatting.variants.ChattingMainUI userId=0 uid=10326 displayId=0(type=INTERNAL)\n"
+            +"7 com.android.internal.policy.DecorView V.ED..... R....... 0,0-"+w+","+h+"\n"
+            +"9 android.widget.LinearLayout V.E...... ........ 0,140-"+w+","+(h-85)+"\n"
+            +"11 com.tencent.mm.pluginsdk.ui.chat.ChattingUILayout VFE...CL. ........ 0,173-"+w+","+(h-225)+"\n"
+            +"13 com.tencent.mm.pluginsdk.ui.chat.ChatFooter V.E...... ........ 0,403-"+w+",1158\n"
+            +"15 android.widget.LinearLayout G.E...... ......I. 0,0-0,0\n"
+            +"17 com.tencent.mm.ui.widget.MMEditText V.ED...L. ......I. 0,0-0,0\n"
+            +"15 android.widget.LinearLayout V.E...... ........ 0,1-1906,174\n"
+            +"17 android.widget.RelativeLayout V.E...... ........ 144,29-1618,173\n"
+            +"19 android.widget.RelativeLayout V.E...... ........ 29,0-1445,144\n"
+            +"21 com.tencent.mm.ui.widget.MMEditText VFED..CL. ........ 0,0-1416,144\n";
+    }
+    private static EditorTap readFooter(String s)throws Exception{
+        return EditorTap.read(new BufferedReader(new StringReader(s)));
+    }
+    @Test public void actualChatFooterPortrait()throws Exception{
+        EditorTap hit=readFooter(footerRows(1906,1004));assertNotNull(hit);
+        assertEquals(10326,hit.uid);
+        assertEquals(new android.graphics.Rect(173,746,1589,890),hit.field);
+        android.graphics.Rect physical=hit.map(STRIP,initial(STRIP),STRIP);
+        assertNotNull(physical);
+        assertTrue(Math.abs(670-physical.centerX())<=1);assertTrue(Math.abs(769-physical.centerY())<=1);
+    }
+    @Test public void actualChatFooterLandscapeAndRotations()throws Exception{
+        for(int rotation:new int[]{1,3}){
+            Plan goal=forRotation(rotation);
+            EditorTap hit=readFooter(footerRows(2101,986));
+            assertNotNull(hit);
+            android.graphics.Rect physical=hit.map(goal,initial(goal),goal);
+            assertNotNull(physical);
+            assertTrue(Math.abs(1482-physical.centerX())<=1);assertTrue(Math.abs(599-physical.centerY())<=1);
+            assertNull(hit.map(goal,initial(STRIP),STRIP));
+            assertNull(hit.map(goal,initial(goal),new Box(0,0,1471,690)));
+        }
+    }
+    @Test public void refusesAmbiguousHiddenOrFocusedFooter()throws Exception{
+        String one=footerRows(1906,1004);
+        assertNull(readFooter(one+one));
+        assertNull(readFooter(one.replace("VFED..CL. ........","VFED..CL. .F......")));
+        assertNull(readFooter(one.replace("VFED..CL.","V.ED...L.")));
+        assertNull(readFooter(one.replace("ChatFooter","OtherPanel")));
+        assertNull(readFooter(one.replace("ChattingMainUI","OtherUI")));
+        assertNull(readFooter(one.replace("userId=0","userId=1")));
+        assertNull(readFooter(one.replace("displayId=0","displayId=1")));
+        assertNull(readFooter(one.replace("1416,144","1416,145")));
+        assertNull(readFooter(one.replace("V.E...... ........ 0,403","G.E...... ........ 0,403")));
+        assertFalse(readFooter(one).same(readFooter(one.replace("10326","10327"))));
+        assertTrue(readFooter(one).same(readFooter(one)));
+    }
+    @Test public void skipsWrongAreaAndStaleScale()throws Exception{
+        EditorTap hit=readFooter(footerRows(1906,1004));
+        assertNull(hit.map(STRIP,scaled(STRIP,.65),STRIP));
+        assertNull(hit.map(STRIP,initial(STRIP),null));
+        assertNull(readFooter(footerRows(1906,1004).replace("0,403","0,100")).map(STRIP,initial(STRIP),STRIP));
+        assertNull(readFooter(footerRows(1906,1004).replace("1416,144","200,144")).map(STRIP,initial(STRIP),STRIP));
+    }
+    @Test public void stableFrameIsRecentAndSessionLocal()throws Exception{
+        for(int rot:new int[]{0,1,3}){
+            Simulation w=new Simulation(rot);
+            assertNull(w.recentFrame(7,w.raw,SystemClock.elapsedRealtime()));
+            assertEquals("ALIGNED",w.align(7,new CountDownLatch(1)));
+            long now=SystemClock.elapsedRealtime();
+            assertTrue(w.visible.near(w.recentFrame(7,w.raw,now),0));
+            assertNull(w.recentFrame(8,w.raw,now));
+            assertNull(w.recentFrame(7,new Box(w.raw.l+1,w.raw.t,w.raw.r+1,w.raw.b),now));
+            assertNull(w.recentFrame(7,w.raw,now+151));
+            assertEquals("ENDED",w.align(7,new CountDownLatch(0)));
+            assertNull(w.recentFrame(7,w.raw,now));
+        }
+    }
+    @Test public void measureTimeCountsTowardsSpacing(){
+        assertEquals(95,BoxAgent.Windows.settleDelay(0));
+        assertEquals(65,BoxAgent.Windows.settleDelay(30));
+        assertEquals(28,BoxAgent.Windows.settleDelay(160));
+        assertEquals(95,BoxAgent.Windows.settleDelay(-1));
+    }
+    @Test public void stalePreviewNotReused()throws Exception{
+        EditorTap hit=readFooter(footerRows(1906,1004));
+        EditorTap.Preview p=new EditorTap.Preview(7,initial(STRIP),hit,2000);
+        assertSame(hit,p.reuse(7,initial(STRIP),2400));
+        assertNull(p.reuse(7,initial(STRIP),2501));
+        assertNull(p.reuse(7,initial(STRIP),1999));
+        assertNull(p.reuse(8,initial(STRIP),2001));
+        assertNull(p.reuse(7,initial(WIDE),2001));
+    }
+    @Test public void finalChecksOverlapAndBothMustMatch()throws Exception{
+        CountDownLatch probe=new CountDownLatch(1),input=new CountDownLatch(1);
+        EditorTap hit=readFooter(footerRows(1906,1004));
+        Simulation w=new Simulation(){
+            @Override Box touch(){
+                input.countDown();
+                try{assertTrue(probe.await(2,TimeUnit.SECONDS));}
+                catch(InterruptedException ex){throw new AssertionError(ex);}
+                return visible;
+            }
+        };
+        w.visible=STRIP;
+        assertTrue(EditorTap.verifyTogether(hit,STRIP,w,()->{
+            probe.countDown();assertTrue(input.await(2,TimeUnit.SECONDS));return hit;
+        }));
+        EditorTap other=readFooter(footerRows(1906,1004).replace("1416,144","1300,144"));
+        assertFalse(EditorTap.verifyTogether(hit,STRIP,w,()->other));
+        assertFalse(EditorTap.verifyTogether(hit,STRIP,w,()->null));
+        w.visible=WIDE;
+        assertFalse(EditorTap.verifyTogether(hit,STRIP,w,()->hit));
+    }
+    @Test public void preparedGeometryCannotBypassAlignmentOrStop()throws Exception{
+        ReplyFocus once=new ReplyFocus();
+        CountDownLatch stop=new CountDownLatch(1);
+        java.util.concurrent.Semaphore keyboard=new java.util.concurrent.Semaphore(0);
+        Simulation w=new Simulation(){@Override boolean sameDisplay(){fail("must stop before checking the task");return false;}};
+        EditorTap.Preview p=new EditorTap.Preview(7,initial(STRIP),readFooter(footerRows(1906,1004)),SystemClock.elapsedRealtime());
+        EditorTap.attempt(once,null,0,w,7,stop,keyboard,p);
+        once.aligned.countDown();once.cancel();
+        EditorTap.attempt(once,null,0,w,7,stop,keyboard,p);
+        assertEquals(0,keyboard.availablePermits());
+    }
+    @Test public void focusEditableOnly(){
+        android.graphics.Rect frame=new android.graphics.Rect(53,196,1387,899);
+        android.view.accessibility.AccessibilityNodeInfo n=chatEditor();
+        assertEquals(android.view.accessibility.AccessibilityNodeInfo.ACTION_FOCUS,ReplyFocus.action(n,frame));
+        n.setClickable(false);
+        assertEquals(android.view.accessibility.AccessibilityNodeInfo.ACTION_FOCUS,ReplyFocus.action(n,frame));
+        n.setFocused(true);assertEquals(0,ReplyFocus.action(n,frame));
+        n.setClickable(true);assertEquals(0,ReplyFocus.action(n,frame));n.setFocused(false);n.setClassName("android.widget.Button");assertEquals(0,ReplyFocus.action(n,frame));
+        n.setClassName("android.widget.EditText");n.setPackageName("other");assertEquals(0,ReplyFocus.action(n,frame));
+        n.setPackageName(WX);n.setVisibleToUser(false);assertEquals(0,ReplyFocus.action(n,frame));
+        n.setVisibleToUser(true);n.setEditable(false);assertEquals(0,ReplyFocus.action(n,frame));
+    }
+    @Test public void clickableAloneCannotTriggerFocus(){
+        android.view.accessibility.AccessibilityNodeInfo n=chatEditor();
+        n.removeAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_FOCUS);
+        assertEquals(0,ReplyFocus.action(n,new android.graphics.Rect(53,196,1387,899)));
+    }
+    @Test public void focusRejectsPasswordsAndSearch(){
+        android.graphics.Rect frame=new android.graphics.Rect(53,196,1387,899);
+        android.view.accessibility.AccessibilityNodeInfo n=chatEditor();
+        n.setPassword(true);assertEquals(0,ReplyFocus.action(n,frame));n.setPassword(false);
+        n.setInputType(1|android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        assertEquals(0,ReplyFocus.action(n,frame));
+        n.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);assertEquals(0,ReplyFocus.action(n,frame));
+        n.setInputType(1);n.setBoundsInScreen(new android.graphics.Rect(199,225,1095,308));
+        assertEquals(0,ReplyFocus.action(n,frame));
+        n.setBoundsInScreen(new android.graphics.Rect(1115,730,1180,866));assertEquals(0,ReplyFocus.action(n,frame));
+        n.setBoundsInScreen(new android.graphics.Rect(211,730,1600,866));assertEquals(0,ReplyFocus.action(n,frame));
+    }
+    @Test public void focusRequestIsBoundedAndNeverReclaims(){
+        CountDownLatch stop=new CountDownLatch(1);
+        ReplyFocus once=new ReplyFocus();
+        assertTrue(once.live(stop));assertTrue(once.claim());assertFalse(once.claim());assertFalse(once.live(stop));
+        ReplyFocus manual=new ReplyFocus();manual.cancel();assertFalse(manual.claim());
+        ReplyFocus expired=new ReplyFocus();
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(2700,TimeUnit.MILLISECONDS);
+        assertFalse(expired.live(stop));
+        ReplyFocus closed=new ReplyFocus();stop.countDown();assertFalse(closed.live(stop));
+    }
+    @Test public void onlyAlignedWindowUnlocksFocus()throws Exception{
+        CountDownLatch stop=new CountDownLatch(1),aligned=new CountDownLatch(1);
+        Simulation w=new Simulation(){@Override boolean sameDisplay(){return false;}};
+        assertEquals("STALE",SizeLock.hold(w,7,stop,new java.util.concurrent.Semaphore(0),aligned));
+        assertEquals(1,aligned.getCount());
+        Simulation matched=new Simulation(){
+            @Override Box bounds(int id){if(aligned.getCount()==0)stop.countDown();return raw;}
+        };
+        assertEquals("ENDED",SizeLock.hold(matched,7,stop,new java.util.concurrent.Semaphore(0),aligned));
+        assertEquals(0,aligned.getCount());
     }
     @Test public void rootOnly(){
         String path="/data/app/~~sGZ0eEc==/cn.yin.island-x27_2xx9a==/base.apk";
